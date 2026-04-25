@@ -1,6 +1,5 @@
 # Online Food Delivery — Microservices
 
-This repo (will be split into per-service repos by group members later) contains 5 microservices that implement the Online Food Delivery domain following the **database-per-service** pattern.
 
 ## Services
 
