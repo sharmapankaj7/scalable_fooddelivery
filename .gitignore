@@ -1,0 +1,39 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+
+# Virtual environments
+.venv/
+venv/
+.env
+.env.*
+
+# Local runtime artifacts
+logs/
+*.log
+*.pid
+
+# Local databases and temp files
+*.db
+*.sqlite
+*.sqlite3
+
+# Editor/IDE
+.vscode/
+.idea/
+
+# Build/package artifacts
+build/
+dist/
+*.egg-info/

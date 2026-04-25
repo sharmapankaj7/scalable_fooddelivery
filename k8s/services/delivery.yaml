@@ -1,0 +1,122 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: delivery-db-secret
+stringData:
+  POSTGRES_DB: delivery_db
+  POSTGRES_USER: delivery
+  POSTGRES_PASSWORD: delivery
+  DATABASE_URL: postgresql+psycopg2://delivery:delivery@delivery-db:5432/delivery_db
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: delivery-db-pvc
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: delivery-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: delivery-db }
+  template:
+    metadata:
+      labels: { app: delivery-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom: { secretKeyRef: { name: delivery-db-secret, key: POSTGRES_DB } }
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: delivery-db-secret, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: delivery-db-secret, key: POSTGRES_PASSWORD } }
+          volumeMounts:
+            - name: db-data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U delivery -d delivery_db"] }
+            initialDelaySeconds: 8
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U delivery -d delivery_db"] }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+      volumes:
+        - name: db-data
+          persistentVolumeClaim: { claimName: delivery-db-pvc }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: delivery-db
+spec:
+  selector: { app: delivery-db }
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: delivery-service-config
+data:
+  PORT: "8005"
+  SEED_ON_STARTUP: "false"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: delivery-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: delivery-service }
+  template:
+    metadata:
+      labels: { app: delivery-service }
+    spec:
+      containers:
+        - name: delivery-service
+          image: scalable/delivery-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8005
+          envFrom:
+            - configMapRef: { name: delivery-service-config }
+          env:
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: delivery-db-secret, key: DATABASE_URL } }
+          readinessProbe:
+            httpGet: { path: /health, port: 8005 }
+            initialDelaySeconds: 8
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8005 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: { cpu: "100m", memory: "128Mi" }
+            limits: { cpu: "500m", memory: "512Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: delivery-service
+spec:
+  selector: { app: delivery-service }
+  type: ClusterIP
+  ports:
+    - port: 8005
+      targetPort: 8005

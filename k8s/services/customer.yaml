@@ -1,0 +1,123 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: customer-db-secret
+stringData:
+  POSTGRES_DB: customer_db
+  POSTGRES_USER: customer
+  POSTGRES_PASSWORD: customer
+  DATABASE_URL: postgresql+psycopg2://customer:customer@customer-db:5432/customer_db
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: customer-db-pvc
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: customer-db }
+  template:
+    metadata:
+      labels: { app: customer-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom: { secretKeyRef: { name: customer-db-secret, key: POSTGRES_DB } }
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: customer-db-secret, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: customer-db-secret, key: POSTGRES_PASSWORD } }
+          volumeMounts:
+            - name: db-data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U customer -d customer_db"] }
+            initialDelaySeconds: 8
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U customer -d customer_db"] }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+      volumes:
+        - name: db-data
+          persistentVolumeClaim: { claimName: customer-db-pvc }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: customer-db
+spec:
+  selector: { app: customer-db }
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: customer-service-config
+  labels: { app: customer-service }
+data:
+  PORT: "8001"
+  SEED_ON_STARTUP: "false"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: customer-service }
+  template:
+    metadata:
+      labels: { app: customer-service }
+    spec:
+      containers:
+        - name: customer-service
+          image: scalable/customer-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8001
+          envFrom:
+            - configMapRef: { name: customer-service-config }
+          env:
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: customer-db-secret, key: DATABASE_URL } }
+          readinessProbe:
+            httpGet: { path: /health, port: 8001 }
+            initialDelaySeconds: 8
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8001 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: { cpu: "100m", memory: "128Mi" }
+            limits: { cpu: "500m", memory: "512Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: customer-service
+spec:
+  selector: { app: customer-service }
+  type: ClusterIP
+  ports:
+    - port: 8001
+      targetPort: 8001

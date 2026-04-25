@@ -1,0 +1,215 @@
+version: "3.9"
+
+services:
+  customer-db:
+    image: postgres:15-alpine
+    container_name: customer-db
+    environment:
+      POSTGRES_DB: customer_db
+      POSTGRES_USER: customer
+      POSTGRES_PASSWORD: customer
+    volumes:
+      - customer_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U customer -d customer_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  restaurant-db:
+    image: postgres:15-alpine
+    container_name: restaurant-db
+    environment:
+      POSTGRES_DB: restaurant_db
+      POSTGRES_USER: restaurant
+      POSTGRES_PASSWORD: restaurant
+    volumes:
+      - restaurant_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U restaurant -d restaurant_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  order-db:
+    image: postgres:15-alpine
+    container_name: order-db
+    environment:
+      POSTGRES_DB: order_db
+      POSTGRES_USER: order
+      POSTGRES_PASSWORD: order
+    volumes:
+      - order_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U order -d order_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  payment-db:
+    image: postgres:15-alpine
+    container_name: payment-db
+    environment:
+      POSTGRES_DB: payment_db
+      POSTGRES_USER: payment
+      POSTGRES_PASSWORD: payment
+    volumes:
+      - payment_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payment -d payment_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  delivery-db:
+    image: postgres:15-alpine
+    container_name: delivery-db
+    environment:
+      POSTGRES_DB: delivery_db
+      POSTGRES_USER: delivery
+      POSTGRES_PASSWORD: delivery
+    volumes:
+      - delivery_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U delivery -d delivery_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  customer-service:
+    build: ./customer-service
+    container_name: customer-service
+    ports:
+      - "8001:8001"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://customer:customer@customer-db:5432/customer_db
+      OFD_DATASET_DIR: /dataset
+      SEED_ON_STARTUP: "true"
+      PORT: "8001"
+    volumes:
+      - ../../ofd_Dataset:/dataset:ro
+    depends_on:
+      customer-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  restaurant-service:
+    build: ./restaurant-service
+    container_name: restaurant-service
+    ports:
+      - "8002:8002"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://restaurant:restaurant@restaurant-db:5432/restaurant_db
+      OFD_DATASET_DIR: /dataset
+      SEED_ON_STARTUP: "true"
+      PORT: "8002"
+    volumes:
+      - ../../ofd_Dataset:/dataset:ro
+    depends_on:
+      restaurant-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  payment-service:
+    build: ./payment-service
+    container_name: payment-service
+    ports:
+      - "8004:8004"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://payment:payment@payment-db:5432/payment_db
+      OFD_DATASET_DIR: /dataset
+      SEED_ON_STARTUP: "true"
+      PORT: "8004"
+    volumes:
+      - ../../ofd_Dataset:/dataset:ro
+    depends_on:
+      payment-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  delivery-service:
+    build: ./delivery-service
+    container_name: delivery-service
+    ports:
+      - "8005:8005"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://delivery:delivery@delivery-db:5432/delivery_db
+      SEED_ON_STARTUP: "false"
+      PORT: "8005"
+    depends_on:
+      delivery-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  order-service:
+    build: ./order-service
+    container_name: order-service
+    ports:
+      - "8003:8003"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://order:order@order-db:5432/order_db
+      OFD_DATASET_DIR: /dataset
+      SEED_ON_STARTUP: "true"
+      PORT: "8003"
+      CUSTOMER_SERVICE_URL: http://customer-service:8001
+      RESTAURANT_SERVICE_URL: http://restaurant-service:8002
+      PAYMENT_SERVICE_URL: http://payment-service:8004
+      DELIVERY_SERVICE_URL: http://delivery-service:8005
+      HTTP_TIMEOUT_SECONDS: "3"
+      HTTP_MAX_RETRIES: "2"
+    volumes:
+      - ../../ofd_Dataset:/dataset:ro
+    depends_on:
+      order-db:
+        condition: service_healthy
+      customer-service:
+        condition: service_started
+      restaurant-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+      delivery-service:
+        condition: service_started
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - customer-service
+      - restaurant-service
+      - order-service
+      - payment-service
+      - delivery-service
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  customer_db_data:
+  restaurant_db_data:
+  order_db_data:
+  payment_db_data:
+  delivery_db_data:
+  grafana_data:
